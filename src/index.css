@@ -1,0 +1,109 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Premium selection color matching the luxury dark aesthetic */
+::selection {
+  background-color: rgba(37, 99, 235, 0.25);
+  color: #FFFFFF;
+}
+
+/* Subtle dot grid pattern to elevate the dark background texture */
+.dot-grid {
+  background-size: 24px 24px;
+  background-image: radial-gradient(circle, #27272A 1px, transparent 1px);
+}
+
+/* Custom premium scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #09090B;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #27272A;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #09090B;
+  color: #FFFFFF;
+}
+
+/* Smooth markdown rendering inside AI chat bubble */
+.markdown-body h1, .markdown-body h2, .markdown-body h3 {
+  color: #FFFFFF;
+  font-weight: 700;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.markdown-body h1 { font-size: 1.15rem; }
+.markdown-body h2 { font-size: 1.05rem; }
+.markdown-body h3 { font-size: 0.95rem; }
+
+.markdown-body p {
+  margin-bottom: 0.75rem;
+  color: #A1A1AA;
+}
+
+.markdown-body ul, .markdown-body ol {
+  margin-left: 1.25rem;
+  margin-bottom: 0.75rem;
+  list-style-type: decimal;
+}
+
+.markdown-body ul {
+  list-style-type: disc;
+}
+
+.markdown-body li {
+  margin-bottom: 0.25rem;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+  font-size: 11px;
+}
+
+.markdown-body th, .markdown-body td {
+  border: 1px solid #27272A;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.markdown-body th {
+  background-color: #111827;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.markdown-body strong {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.markdown-body code {
+  font-family: var(--font-mono);
+  background-color: #27272A;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: #EF4444;
+}

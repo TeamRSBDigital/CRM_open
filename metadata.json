@@ -1,0 +1,6 @@
+{
+  "name": "Enterprise Commerce CRM",
+  "description": "Premium full-stack SaaS CRM designed for high-volume enterprise e-commerce in Bangladesh. Features real-time courier tracking, fraud scoring, advanced tables, and a server-side Gemini AI Copilot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
