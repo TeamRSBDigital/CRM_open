@@ -34,7 +34,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   ArrowUpRight,
-  Download
+  Download,
+  Upload
 } from 'lucide-react';
 import { Button, Input, Badge, Card, Modal, Tooltip, Accordion } from './ui/CustomUI';
 import { Category, CatalogAttribute, CatalogProduct, ProductVariant } from '../types';
@@ -94,6 +95,20 @@ export const ProductCatalogView: React.FC<ProductCatalogViewProps> = ({ onShowTo
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importCsvText, setImportCsvText] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [importStep, setImportStep] = useState<'input' | 'preview'>('input');
+  const [parsedRows, setParsedRows] = useState<{
+    sku: string;
+    name: string;
+    brand: string;
+    type: 'simple' | 'variable';
+    basePrice: number;
+    costPrice: number;
+    categoryId: string | null;
+    description: string;
+    status: 'valid' | 'duplicate_sku' | 'duplicate_name' | 'missing_fields' | 'internal_duplicate';
+    errorMessage?: string;
+  }[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
 
   // --- Auto-generate slug from name ---
   useEffect(() => {
@@ -486,7 +501,7 @@ export const ProductCatalogView: React.FC<ProductCatalogViewProps> = ({ onShowTo
     );
   };
 
-  // --- Bulk CSV Import Processor (Placeholder Action) ---
+  // --- Bulk CSV Import Processor ---
   const sampleCsvContent = `sku,name,brand,type,basePrice,costPrice,categoryId,description
 JEAN-SKNY,Slim Fit Stretch Denim,AeroCloth,simple,2200,1100,CAT-101,Breathable dark wash indigo jeans.
 SMRT-WCH-01,AeroWatch Active 2,AeroSound,simple,3800,2100,CAT-106,OLED display health tracker.
@@ -497,10 +512,43 @@ KURTI-LACE-09,Embroidered Georgette Kurti,Elite Saree,simple,1850,900,CAT-105,El
     onShowToast("Sample Loaded", "CSV structure mapping pasted into workspace.", "info");
   };
 
+  // Safe CSV parser that respects double-quoted commas
+  const parseCsvLines = (text: string): string[][] => {
+    const lines: string[][] = [];
+    let row: string[] = [];
+    let insideQuote = false;
+    let currentToken = '';
+
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (char === '"') {
+        insideQuote = !insideQuote;
+      } else if (char === ',' && !insideQuote) {
+        row.push(currentToken.trim());
+        currentToken = '';
+      } else if ((char === '\r' || char === '\n') && !insideQuote) {
+        if (char === '\r' && text[i + 1] === '\n') {
+          i++; // skip \n
+        }
+        row.push(currentToken.trim());
+        lines.push(row);
+        row = [];
+        currentToken = '';
+      } else {
+        currentToken += char;
+      }
+    }
+    if (currentToken || row.length > 0) {
+      row.push(currentToken.trim());
+      lines.push(row);
+    }
+    return lines.filter(l => l.some(cell => cell.length > 0));
+  };
+
   const handleCsvImportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!importCsvText.trim()) {
-      onShowToast("Empty Data", "Paste comma separated text records first.", "warning");
+      onShowToast("Empty Data", "Paste comma separated text records or drop a file first.", "warning");
       return;
     }
 
@@ -508,63 +556,203 @@ KURTI-LACE-09,Embroidered Georgette Kurti,Elite Saree,simple,1850,900,CAT-105,El
 
     setTimeout(() => {
       try {
-        const rows = importCsvText.split('\n').filter((row) => row.trim().length > 0);
-        // Header verification
-        const header = rows[0].split(',');
-        if (!header.includes('sku') || !header.includes('name') || !header.includes('basePrice')) {
-          throw new Error("Missing required headers: 'sku', 'name', or 'basePrice'.");
+        const rawLines = parseCsvLines(importCsvText);
+        if (rawLines.length < 2) {
+          throw new Error("No data rows detected. The file must contain a header row followed by at least one data row.");
         }
 
-        const newlyImported: CatalogProduct[] = [];
-        for (let i = 1; i < rows.length; i++) {
-          const cells = rows[i].split(',').map((c) => c.trim());
-          if (cells.length < 3) continue;
+        const headers = rawLines[0].map(h => h.toLowerCase().trim());
+        
+        // Check for required headers
+        const skuIdx = headers.indexOf('sku');
+        const nameIdx = headers.indexOf('name');
+        
+        if (skuIdx === -1 || nameIdx === -1) {
+          throw new Error("Missing mandatory headers. CSV must at least include 'sku' and 'name' columns.");
+        }
 
-          // Simple parsing
-          const sku = cells[0] || `IMPORT-${Math.floor(Math.random() * 900)}`;
-          const name = cells[1] || 'Imported product';
-          const brand = cells[2] || 'Generic';
-          const type = (cells[3] === 'variable' ? 'variable' : 'simple') as 'simple' | 'variable';
-          const basePrice = parseFloat(cells[4]) || 1000;
-          const costPrice = parseFloat(cells[5]) || 500;
-          const catId = cells[6] || null;
-          const desc = cells[7] || 'Bulk imported catalog record.';
+        const brandIdx = headers.indexOf('brand');
+        const typeIdx = headers.indexOf('type');
+        const basePriceIdx = headers.indexOf('baseprice') !== -1 ? headers.indexOf('baseprice') : headers.indexOf('price');
+        const costPriceIdx = headers.indexOf('costprice') !== -1 ? headers.indexOf('costprice') : headers.indexOf('cost');
+        const catIdx = headers.indexOf('categoryid') !== -1 ? headers.indexOf('categoryid') : headers.indexOf('category');
+        const descIdx = headers.indexOf('description') !== -1 ? headers.indexOf('description') : headers.indexOf('desc');
 
-          newlyImported.push({
-            id: `PROD-${Math.floor(Math.random() * 9000) + 1000}`,
-            name,
-            brand,
-            slug: name.toLowerCase().replace(/\s+/g, '-'),
-            type,
-            basePrice,
-            costPrice,
-            sku,
-            categoryId: catId,
-            status: 'Active',
-            description: desc,
-            image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=60",
-            attributes: []
+        const seenSkus = new Set<string>();
+        const seenNames = new Set<string>();
+
+        const validated: any[] = [];
+
+        for (let i = 1; i < rawLines.length; i++) {
+          const cells = rawLines[i];
+          if (cells.length === 0 || (cells.length === 1 && cells[0] === '')) continue;
+
+          const sku = (skuIdx !== -1 && skuIdx < cells.length ? cells[skuIdx] : '').trim();
+          const name = (nameIdx !== -1 && nameIdx < cells.length ? cells[nameIdx] : '').trim();
+          const brand = (brandIdx !== -1 && brandIdx < cells.length ? cells[brandIdx] : 'AeroCloth').trim() || 'AeroCloth';
+          const typeVal = (typeIdx !== -1 && typeIdx < cells.length ? cells[typeIdx] : 'simple').trim().toLowerCase();
+          const type = (typeVal === 'variable' ? 'variable' : 'simple') as 'simple' | 'variable';
+          
+          const rawBasePrice = basePriceIdx !== -1 && basePriceIdx < cells.length ? cells[basePriceIdx] : '1000';
+          const basePrice = parseFloat(rawBasePrice) || 1000;
+
+          const rawCostPrice = costPriceIdx !== -1 && costPriceIdx < cells.length ? cells[costPriceIdx] : '500';
+          const costPrice = parseFloat(rawCostPrice) || 500;
+
+          const categoryId = (catIdx !== -1 && catIdx < cells.length ? cells[catIdx] : null) || null;
+          const description = (descIdx !== -1 && descIdx < cells.length ? cells[descIdx] : '').trim();
+
+          // Validate fields
+          if (!sku || !name) {
+            validated.push({
+              sku, name, brand, type, basePrice, costPrice, categoryId, description,
+              status: 'missing_fields',
+              errorMessage: 'SKU and Product Name are mandatory.'
+            });
+            continue;
+          }
+
+          const lowerSku = sku.toLowerCase();
+          const lowerName = name.toLowerCase();
+
+          // Uniqueness against DB
+          const skuExistsInDb = products.some(p => p.sku.toLowerCase() === lowerSku);
+          const nameExistsInDb = products.some(p => p.name.toLowerCase() === lowerName);
+
+          if (skuExistsInDb) {
+            validated.push({
+              sku, name, brand, type, basePrice, costPrice, categoryId, description,
+              status: 'duplicate_sku',
+              errorMessage: `SKU "${sku}" is already registered in the system database.`
+            });
+            continue;
+          }
+
+          if (nameExistsInDb) {
+            validated.push({
+              sku, name, brand, type, basePrice, costPrice, categoryId, description,
+              status: 'duplicate_name',
+              errorMessage: `Product Name "${name}" is already registered in the system database.`
+            });
+            continue;
+          }
+
+          // Uniqueness internal to CSV
+          if (seenSkus.has(lowerSku)) {
+            validated.push({
+              sku, name, brand, type, basePrice, costPrice, categoryId, description,
+              status: 'internal_duplicate',
+              errorMessage: `Duplicate SKU "${sku}" found multiple times inside the CSV file.`
+            });
+            continue;
+          }
+
+          if (seenNames.has(lowerName)) {
+            validated.push({
+              sku, name, brand, type, basePrice, costPrice, categoryId, description,
+              status: 'internal_duplicate',
+              errorMessage: `Duplicate Product Name "${name}" found multiple times inside the CSV file.`
+            });
+            continue;
+          }
+
+          seenSkus.add(lowerSku);
+          seenNames.add(lowerName);
+
+          validated.push({
+            sku, name, brand, type, basePrice, costPrice, categoryId, description,
+            status: 'valid'
           });
         }
 
-        if (newlyImported.length === 0) {
-          throw new Error("No data records detected in parse.");
-        }
-
-        setProducts((prev) => [...newlyImported, ...prev]);
-        onShowToast(
-          "CSV Import Successful",
-          `Engine parsed and imported ${newlyImported.length} products into the master catalog database.`,
-          "success"
-        );
-        setIsImportModalOpen(false);
-        setImportCsvText('');
+        setParsedRows(validated);
+        setImportStep('preview');
+        onShowToast("Validation Completed", `Parsed and checked ${validated.length} rows against unique index guards.`, "success");
       } catch (err: any) {
-        onShowToast("CSV Parse Failure", err.message || "Syntactical CSV error. Verify commas and formatting.", "danger");
+        onShowToast("Parsing Failure", err.message || "Invalid CSV mapping configuration.", "danger");
       } finally {
         setIsImporting(false);
       }
-    }, 1500);
+    }, 800);
+  };
+
+  const handleCommitImport = () => {
+    const validRows = parsedRows.filter(r => r.status === 'valid');
+    if (validRows.length === 0) {
+      onShowToast("Commit Blocked", "No valid catalog rows available to import. Correct validation errors and try again.", "warning");
+      return;
+    }
+
+    const newlyImported: CatalogProduct[] = validRows.map((row) => ({
+      id: `PROD-${Math.floor(Math.random() * 9000) + 1000}`,
+      name: row.name,
+      brand: row.brand,
+      slug: row.name.toLowerCase().replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-'),
+      type: row.type,
+      basePrice: row.basePrice,
+      costPrice: row.costPrice,
+      sku: row.sku,
+      categoryId: row.categoryId,
+      status: 'Active',
+      description: row.description || 'Imported catalog item via bulk CSV.',
+      image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=60",
+      attributes: []
+    }));
+
+    setProducts((prev) => [...newlyImported, ...prev]);
+    onShowToast(
+      "Bulk Import Success",
+      `Successfully written ${newlyImported.length} unique products to the database.`,
+      "success"
+    );
+
+    // Reset wizard
+    setParsedRows([]);
+    setImportCsvText('');
+    setImportStep('input');
+    setIsImportModalOpen(false);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    readAndSetCsvFile(file);
+  };
+
+  const readAndSetCsvFile = (file: File) => {
+    if (!file.name.endsWith('.csv')) {
+      onShowToast("Unsupported File Format", "Please select a standard comma-separated values (.csv) file.", "warning");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result as string;
+      setImportCsvText(text);
+      onShowToast("File Loaded", `Successfully read ${file.name} (${(file.size / 1024).toFixed(1)} KB).`, "info");
+    };
+    reader.onerror = () => {
+      onShowToast("Read Error", "Failed to parse selected file from disk.", "danger");
+    };
+    reader.readAsText(file);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      readAndSetCsvFile(file);
+    }
   };
 
   // --- Filtering calculation ---
@@ -1352,47 +1540,231 @@ KURTI-LACE-09,Embroidered Georgette Kurti,Elite Saree,simple,1850,900,CAT-105,El
       {/* ==================================================== */}
       <Modal
         isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
+        onClose={() => {
+          setIsImportModalOpen(false);
+          setImportStep('input');
+          setParsedRows([]);
+          setImportCsvText('');
+        }}
         title="Bulk Catalog CSV Importer"
       >
-        <form onSubmit={handleCsvImportSubmit} className="space-y-4 text-left">
-          
-          <p className="text-xs text-zinc-400 leading-relaxed">
-            Upload or paste standard comma-delimited strings matching the company schema to run bulk insertion routines directly on the Catalog database.
-          </p>
+        <div className="space-y-4 text-left">
+          {importStep === 'input' ? (
+            <form onSubmit={handleCsvImportSubmit} className="space-y-4">
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Import multiple catalog records simultaneously. You can either drag and drop a <code className="text-blue-400 font-mono">.csv</code> file, select one from your computer, or paste raw comma-delimited content directly in the text area.
+              </p>
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white block">CSV Schema Inputs Playground</span>
-            <button
-              type="button"
-              onClick={loadCsvSample}
-              className="text-xs text-blue-400 hover:text-blue-300 font-semibold cursor-pointer"
-            >
-              Paste Sample Records
-            </button>
-          </div>
+              {/* Drag and Drop File Picker Zone */}
+              <div
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`border-2 border-dashed rounded-xl p-6 text-center transition-all ${
+                  isDragging
+                    ? 'border-[#2563EB] bg-[#2563EB]/10'
+                    : 'border-zinc-800 bg-[#09090B]/60 hover:border-zinc-700'
+                }`}
+              >
+                <div className="flex flex-col items-center justify-center space-y-2">
+                  <div className="p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-blue-400">
+                    <Upload className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-white">Drag & drop your CSV file here</p>
+                    <p className="text-[10px] text-zinc-500 mt-0.5">Supports standard UTF-8 comma-separated text files up to 5MB</p>
+                  </div>
+                  <div className="pt-1">
+                    <input
+                      type="file"
+                      id="csv-file-selector"
+                      accept=".csv"
+                      className="hidden"
+                      onChange={handleFileChange}
+                    />
+                    <label
+                      htmlFor="csv-file-selector"
+                      className="px-3 py-1.5 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors inline-block"
+                    >
+                      Choose CSV File
+                    </label>
+                  </div>
+                </div>
+              </div>
 
-          <textarea
-            placeholder="sku,name,brand,type,basePrice,costPrice,categoryId,description..."
-            value={importCsvText}
-            onChange={(e) => setImportCsvText(e.target.value)}
-            rows={8}
-            className="w-full bg-[#09090B] border border-[#27272A] rounded-lg p-3 text-xs text-zinc-300 font-mono focus:outline-none focus:border-blue-500"
-            required
-          />
+              {/* Textarea Paste Workspace */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white block">Or Paste CSV Raw Comma-Delimited Data</span>
+                  <button
+                    type="button"
+                    onClick={loadCsvSample}
+                    className="text-xs text-blue-400 hover:text-blue-300 font-semibold cursor-pointer flex items-center gap-1"
+                  >
+                    <ArrowUpRight className="w-3 h-3" />
+                    Load Sample Headers & Data
+                  </button>
+                </div>
 
-          <div className="flex justify-between items-center pt-3 border-t border-zinc-800">
-            <span className="text-[10px] text-zinc-500 italic">Verify commas match headers cleanly.</span>
-            <div className="flex gap-2">
-              <Button variant="ghost" type="button" onClick={() => setIsImportModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button variant="success" type="submit" isLoading={isImporting}>
-                Execute Importer
-              </Button>
+                <textarea
+                  placeholder="sku,name,brand,type,basePrice,costPrice,categoryId,description&#10;JEAN-SKNY,Slim Fit Stretch Denim,AeroCloth,simple,2200,1100,CAT-101,Breathable dark wash indigo jeans."
+                  value={importCsvText}
+                  onChange={(e) => setImportCsvText(e.target.value)}
+                  rows={6}
+                  className="w-full bg-[#09090B] border border-[#27272A] rounded-lg p-3 text-xs text-zinc-300 font-mono focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div className="flex justify-between items-center pt-3 border-t border-zinc-800">
+                <span className="text-[10px] text-zinc-500 italic flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  Schema expects: sku*, name*, brand, type, basePrice, costPrice, categoryId, description
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() => {
+                      setIsImportModalOpen(false);
+                      setImportStep('input');
+                      setParsedRows([]);
+                      setImportCsvText('');
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button variant="primary" type="submit" isLoading={isImporting}>
+                    Parse & Validate Records
+                  </Button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Review the validation diagnostics before committing changes to the Catalog Database. Only products satisfying mandatory SKU/Name uniqueness checks can be written.
+              </p>
+
+              {/* Statistics Overview */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="bg-[#09090B] border border-zinc-800 p-3 rounded-xl text-center">
+                  <span className="text-[10px] uppercase text-zinc-500 font-semibold tracking-wider block">Total Parsed</span>
+                  <span className="text-lg font-bold text-white font-mono">{parsedRows.length}</span>
+                </div>
+                <div className="bg-emerald-950/20 border border-emerald-900/40 p-3 rounded-xl text-center">
+                  <span className="text-[10px] uppercase text-emerald-500 font-semibold tracking-wider block">Ready to Import</span>
+                  <span className="text-lg font-bold text-emerald-400 font-mono">
+                    {parsedRows.filter((r) => r.status === 'valid').length}
+                  </span>
+                </div>
+                <div className="bg-red-950/20 border border-red-900/40 p-3 rounded-xl text-center">
+                  <span className="text-[10px] uppercase text-red-500 font-semibold tracking-wider block">Rejected / Errant</span>
+                  <span className="text-lg font-bold text-red-400 font-mono">
+                    {parsedRows.filter((r) => r.status !== 'valid').length}
+                  </span>
+                </div>
+              </div>
+
+              {/* Summary Table Preview list */}
+              <div className="border border-zinc-800 rounded-xl overflow-hidden bg-[#09090B]">
+                <div className="max-h-60 overflow-y-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-zinc-900/80 text-[10px] font-bold text-zinc-400 uppercase border-b border-zinc-800 font-mono">
+                        <th className="p-3">SKU</th>
+                        <th className="p-3">Product Name</th>
+                        <th className="p-3">Brand</th>
+                        <th className="p-3 text-right">Price</th>
+                        <th className="p-3 text-center">Validation Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/60 text-xs">
+                      {parsedRows.map((row, idx) => {
+                        const isValid = row.status === 'valid';
+                        return (
+                          <tr key={idx} className={`hover:bg-zinc-900/40 ${!isValid ? 'bg-red-950/5' : ''}`}>
+                            <td className="p-3 font-mono font-semibold text-zinc-300">
+                              {row.sku || <span className="text-red-500 italic">Empty</span>}
+                            </td>
+                            <td className="p-3 font-medium text-white max-w-[140px] truncate" title={row.name}>
+                              {row.name || <span className="text-red-500 italic">Empty</span>}
+                            </td>
+                            <td className="p-3 text-zinc-400">{row.brand}</td>
+                            <td className="p-3 text-right font-mono text-zinc-300">৳{row.basePrice}</td>
+                            <td className="p-3 text-center">
+                              <div className="flex flex-col items-center justify-center gap-1">
+                                {isValid ? (
+                                  <Badge variant="success" className="text-[9px] px-2 py-0.5">Valid Row</Badge>
+                                ) : (
+                                  <>
+                                    <Badge variant="danger" className="text-[9px] px-2 py-0.5 flex items-center gap-1">
+                                      <AlertTriangle className="w-2.5 h-2.5" />
+                                      {row.status === 'duplicate_sku' && 'Duplicate SKU'}
+                                      {row.status === 'duplicate_name' && 'Duplicate Name'}
+                                      {row.status === 'missing_fields' && 'Missing Info'}
+                                      {row.status === 'internal_duplicate' && 'Internal Duplicate'}
+                                    </Badge>
+                                    <span className="text-[9px] text-red-400 max-w-[120px] leading-tight block">
+                                      {row.errorMessage}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Diagnostics feedback message */}
+              {parsedRows.some((r) => r.status !== 'valid') && (
+                <div className="p-3 bg-red-950/10 border border-red-900/30 rounded-xl flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <p className="text-[10px] text-red-300 leading-normal">
+                    Some rows failed safety validation filters. If you continue, **only the valid rows** will be imported. To resolve duplicates, click "Modify Data" below to fix the entries inside the CSV text area, or verify against existing catalog products.
+                  </p>
+                </div>
+              )}
+
+              {/* Step Navigation Actions */}
+              <div className="flex justify-between items-center pt-3 border-t border-zinc-800">
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={() => setImportStep('input')}
+                  className="text-xs"
+                >
+                  Modify Data / Re-upload
+                </Button>
+
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() => {
+                      setIsImportModalOpen(false);
+                      setImportStep('input');
+                      setParsedRows([]);
+                      setImportCsvText('');
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="success"
+                    onClick={handleCommitImport}
+                    disabled={parsedRows.filter(r => r.status === 'valid').length === 0}
+                  >
+                    Commit {parsedRows.filter(r => r.status === 'valid').length} Products
+                  </Button>
+                </div>
+              </div>
             </div>
-          </div>
-        </form>
+          )}
+        </div>
       </Modal>
 
     </div>
